@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MQTT Viewer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/paho-mqtt.min.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0f1117; color:#e0e0e0; font-family: monospace; padding:24px; }
+
+  h1 { font-size:1.1rem; color:#00d4ff; letter-spacing:3px; margin-bottom:20px; }
+
+  .config { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; }
+  .config input {
+    background:#1a1f2e; border:1px solid #2a3a5a; border-radius:6px;
+    padding:8px 12px; color:#e0e0e0; font-family:monospace; font-size:0.85rem;
+    outline:none; flex:1; min-width:140px;
+  }
+  .config input:focus { border-color:#00d4ff; }
+
+  .row { display:flex; gap:10px; margin-bottom:16px; }
+  .row input { flex:1; background:#1a1f2e; border:1px solid #2a3a5a; border-radius:6px; padding:8px 12px; color:#e0e0e0; font-family:monospace; font-size:0.85rem; outline:none; }
+  .row input:focus { border-color:#00d4ff; }
+
+  button {
+    padding:8px 20px; border-radius:6px; border:none;
+    font-family:monospace; font-size:0.85rem; cursor:pointer;
+    letter-spacing:1px; transition:all 0.2s;
+  }
+  .btn-conn { background:#00d4ff; color:#0f1117; font-weight:bold; }
+  .btn-conn:hover { background:#00aacc; }
+  .btn-conn.on { background:#ff4444; color:#fff; }
+  .btn-clear { background:#1a1f2e; border:1px solid #2a3a5a; color:#aaa; }
+  .btn-clear:hover { border-color:#ff4444; color:#ff4444; }
+
+  .status {
+    display:inline-flex; align-items:center; gap:8px;
+    font-size:0.75rem; padding:6px 14px;
+    border-radius:20px; margin-bottom:16px;
+    background:#1a1f2e; border:1px solid #2a3a5a;
+    transition:all 0.3s;
+  }
+  .status.ok { border-color:#00ff9d; color:#00ff9d; }
+  .status.err { border-color:#ff4444; color:#ff4444; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#444; }
+  .status.ok .dot { background:#00ff9d; animation:blink 1.5s infinite; }
+  .status.err .dot { background:#ff4444; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  .log {
+    background:#080c12; border:1px solid #1e3050;
+    border-radius:8px; padding:14px;
+    height:420px; overflow-y:auto;
+    font-size:0.82rem; line-height:2;
+  }
+  .log::-webkit-scrollbar { width:4px; }
+  .log::-webkit-scrollbar-thumb { background:#2a3a5a; border-radius:2px; }
+
+  .msg { display:flex; gap:12px; border-bottom:1px solid #111827; padding:4px 0; }
+  .msg:last-child { border:none; }
+  .t { color:#4a6a8a; flex-shrink:0; }
+  .topic { color:#ffcc00; flex-shrink:0; }
+  .payload { color:#00ff9d; word-break:break-all; }
+  .sys { color:#666; font-style:italic; }
+</style>
+</head>
+<body>
+
+<h1>📡 MQTT VIEWER</h1>
+
+<div class="config">
+  <input id="host" value="te6bbf1a.ala.asia-southeast1.emqxsl.com" placeholder="Broker Host">
+  <input id="port" value="8084" placeholder="WSS Port" style="max-width:90px">
+  <input id="user" placeholder="Username">
+  <input id="pass" type="password" placeholder="Password">
+</div>
+
+<div class="row">
+  <input id="topic" value="#" placeholder="Topic (เช่น sensors/# หรือ #)">
+  <button class="btn-conn" id="btnConn" onclick="toggle()">CONNECT</button>
+  <button class="btn-clear" onclick="clearLog()">CLEAR</button>
+</div>
+
+<div class="status" id="status"><div class="dot"></div><span id="statusText">Disconnected</span></div>
+
+<div class="log" id="log">
+  <div class="msg"><span class="sys">► กรอก Username/Password แล้วกด CONNECT</span></div>
+</div>
+
+<script>
+let client, connected = false;
+
+function toggle() { connected ? disconnect() : connect(); }
+
+function connect() {
+  const host  = document.getElementById('host').value.trim();
+  const port  = parseInt(document.getElementById('port').value) || 8084;
+  const user  = document.getElementById('user').value.trim();
+  const pass  = document.getElementById('pass').value;
+  const topic = document.getElementById('topic').value.trim() || '#';
+  const id    = 'viewer_' + Math.random().toString(36).substr(2,6);
+
+  try {
+    client = new Paho.Client(host, port, '/mqtt', id);
+
+    client.onConnectionLost = r => {
+      connected = false;
+      setStatus(false);
+      log(`Connection lost: ${r.errorMessage}`, 'err');
+    };
+
+    client.onMessageArrived = msg => {
+      addMsg(msg.destinationName, msg.payloadString);
+    };
+
+    const opts = {
+      useSSL: true,
+      timeout: 6,
+      onSuccess: () => {
+        connected = true;
+        setStatus(true);
+        log(`Connected · subscribing to "${topic}"`, 'ok');
+        client.subscribe(topic);
+        document.getElementById('btnConn').textContent = 'DISCONNECT';
+        document.getElementById('btnConn').classList.add('on');
+      },
+      onFailure: e => {
+        log(`Failed: ${e.errorMessage}`, 'err');
+        setStatus(false, e.errorMessage);
+      }
+    };
+    if (user) opts.userName = user;
+    if (pass) opts.password = pass;
+
+    log(`Connecting to wss://${host}:${port}...`);
+    client.connect(opts);
+  } catch(e) { log('Error: ' + e.message, 'err'); }
+}
+
+function disconnect() {
+  if (client && connected) client.disconnect();
+  connected = false;
+  setStatus(false);
+  log('Disconnected.');
+  document.getElementById('btnConn').textContent = 'CONNECT';
+  document.getElementById('btnConn').classList.remove('on');
+}
+
+function addMsg(topic, payload) {
+  const area = document.getElementById('log');
+  const now  = new Date().toLocaleTimeString('th-TH', {hour12:false});
+  const el   = document.createElement('div');
+  el.className = 'msg';
+  el.innerHTML = `<span class="t">[${now}]</span><span class="topic">${esc(topic)}</span><span class="payload">${esc(payload)}</span>`;
+  area.appendChild(el);
+  area.scrollTop = area.scrollHeight;
+  if (area.children.length > 200) area.removeChild(area.firstChild);
+}
+
+function log(msg, type='') {
+  const area = document.getElementById('log');
+  const now  = new Date().toLocaleTimeString('th-TH', {hour12:false});
+  const el   = document.createElement('div');
+  el.className = 'msg';
+  const color = type === 'err' ? '#ff4444' : type === 'ok' ? '#00d4ff' : '#666';
+  el.innerHTML = `<span class="t">[${now}]</span><span style="color:${color};font-style:italic">${esc(msg)}</span>`;
+  area.appendChild(el);
+  area.scrollTop = area.scrollHeight;
+}
+
+function setStatus(on, msg='') {
+  const el = document.getElementById('status');
+  const tx = document.getElementById('statusText');
+  el.className = 'status' + (on ? ' ok' : (msg ? ' err' : ''));
+  tx.textContent = on ? 'Connected' : (msg || 'Disconnected');
+}
+
+function clearLog() { document.getElementById('log').innerHTML = ''; }
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+</script>
+</body>
+</html>
